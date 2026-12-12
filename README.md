@@ -5,7 +5,7 @@ into categories, instant search, drag-to-reorder, and a password-protected admin
 area for adding, editing and removing links.
 
 No database, no build step, no frontend framework — one Node process, one JSON
-file, and 11 kB of gzipped frontend.
+file, and about 50 kB over the wire, most of it the typeface.
 
 ## Quick start (Docker)
 
@@ -67,7 +67,10 @@ ADMIN_PASSWORD='your-password' npm start
 ## Using it
 
 **Search** — start typing, or press `/` from anywhere. `Enter` opens the top
-result, `Esc` clears the box.
+result, `Esc` clears the box. The arrow keys move between links.
+
+**Views** — grid or list, remembered per browser. The grid takes
+each panel's colour from the icon; the list is more compact.
 
 **Adding a link** — sign in, then **Add link**. The URL accepts a bare hostname
 (`nas`, `example.com`, `192.168.1.10:8006`) and is upgraded to `https://` if you
@@ -75,11 +78,11 @@ omit the scheme.
 
 **Icons** — five options per link:
 
-- *Automatic* reads the site's `<link rel="icon">` tags, falling back to
-  `/favicon.ico`. Whatever it finds is downloaded once and cached in
+- *Auto* reads the site's `<link rel="icon">` tags and picks the largest, then
+  tries `/apple-touch-icon.png` and `/favicon.ico`. Whatever it finds is downloaded once and cached in
   `data/icons/`, so loading the dashboard never makes an external request.
 - *Emoji* uses any character you type.
-- *Image URL* downloads an image you point at and caches it the same way.
+- *URL* downloads an image you point at and caches it the same way.
 - *Upload* takes a PNG, JPG, GIF or SVG from your machine — click the box or
   drop a file onto it. Up to 512 kB. Editing a link and leaving *Upload* empty
   keeps the icon it already has.
@@ -94,7 +97,8 @@ scripts, event handlers or embedded content is refused rather than sanitised.
 
 **Reordering** — in admin mode, drag any tile. Drop it inside its own category
 to reorder, or onto another category to move it there. The new order is saved
-as soon as you release.
+as soon as you release. On a touchscreen or keyboard, use the **Position** field
+when editing a link. Categories have one too.
 
 **Categories** — deleting one also deletes every link inside it, and asks first.
 
@@ -168,7 +172,7 @@ src/auth.js          Password hashing, sessions, rate limiting
 src/icons.js         Favicon discovery, uploads, caching, garbage collection
 src/static.js        Pre-gzipped asset cache
 src/routes/api.js    REST API and input validation
-public/              index.html, app.js, styles.css
+public/              index.html, app.js, theme.js, styles.css, Hanken Grotesk (OFL)
 Dockerfile           Single-stage runtime image, non-root, healthchecked
 compose.yaml         Production Compose file
 ```

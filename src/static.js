@@ -7,9 +7,9 @@ import zlib from 'node:zlib';
 const gzip = promisify(zlib.gzip);
 
 /**
- * The dashboard ships three static files. Rather than pull in a compression
+ * The dashboard ships a handful of static files. Rather than pull in a compression
  * middleware that re-gzips on every request, they are read and compressed once
- * at boot and held in memory — about 10 kB total — then served straight from
+ * at boot and held in memory — under 100 kB total — then served straight from
  * the cache with a strong ETag.
  */
 
@@ -19,6 +19,7 @@ const TYPES = new Map([
   ['.html', 'text/html; charset=utf-8'],
   ['.css', 'text/css; charset=utf-8'],
   ['.js', 'text/javascript; charset=utf-8'],
+  ['.woff2', 'font/woff2'],
 ]);
 
 /** url path -> { raw, gz, etag, type } */
@@ -35,7 +36,8 @@ export async function load() {
     const raw = await fs.readFile(path.join(PUBLIC_DIR, file));
     const entry = {
       raw,
-      gz: await gzip(raw, { level: 9 }),
+      // WOFF2 is already Brotli-compressed; gzipping it again only adds bytes.
+      gz: type.startsWith('font/') ? null : await gzip(raw, { level: 9 }),
       etag: `"${createHash('sha1').update(raw).digest('base64url').slice(0, 20)}"`,
       type,
     };
@@ -56,13 +58,14 @@ export function middleware(req, res, next) {
   res.setHeader('ETag', asset.etag);
   res.setHeader('Vary', 'Accept-Encoding');
   // HTML must revalidate so a redeploy is picked up; JS/CSS are checked by ETag.
-  res.setHeader('Cache-Control', 'no-cache');
+  // Fonts carry a version in their filename, so they can be cached forever.
+  res.setHeader('Cache-Control', asset.gz ? 'no-cache' : 'public, max-age=31536000, immutable');
 
   if (req.headers['if-none-match'] === asset.etag) {
     return res.status(304).end();
   }
 
-  const wantsGzip = /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
+  const wantsGzip = asset.gz && /\bgzip\b/.test(req.headers['accept-encoding'] ?? '');
   const body = wantsGzip ? asset.gz : asset.raw;
   if (wantsGzip) res.setHeader('Content-Encoding', 'gzip');
   res.setHeader('Content-Length', body.byteLength);
