@@ -80,19 +80,27 @@ export async function verifyPassword(candidate) {
   return timingSafeEqual(derived, passwordHash);
 }
 
-function parseCookies(header) {
-  const out = {};
-  if (!header) return out;
+/**
+ * Reads one cookie. Only that cookie is decoded, and a malformed value reads
+ * as absent: other apps on a sibling subdomain can set cookies for the parent
+ * domain, and a stray "%" in one of theirs must not break this dashboard.
+ */
+function readCookie(header, name) {
+  if (!header) return undefined;
   for (const part of header.split(';')) {
     const eq = part.indexOf('=');
-    if (eq === -1) continue;
-    out[part.slice(0, eq).trim()] = decodeURIComponent(part.slice(eq + 1).trim());
+    if (eq === -1 || part.slice(0, eq).trim() !== name) continue;
+    try {
+      return decodeURIComponent(part.slice(eq + 1).trim());
+    } catch {
+      return undefined;
+    }
   }
-  return out;
+  return undefined;
 }
 
 export function isAuthed(req) {
-  const token = parseCookies(req.headers.cookie)[COOKIE];
+  const token = readCookie(req.headers.cookie, COOKIE);
   if (!token) return false;
   const expiry = sessions.get(token);
   if (!expiry) return false;
@@ -109,11 +117,14 @@ export async function login(req, res, password) {
     console.warn(`[auth] locked out ${clientIp(req)} — too many failed logins`);
     return { ok: false, status: 429, error: 'Too many attempts. Try again later.' };
   }
+  // Count the attempt before the slow hash, not after it. Otherwise a burst of
+  // parallel requests all pass the lockout check above before any of them is
+  // recorded, and the limit never applies. Success clears it below.
+  recordFailure(req);
   if (!(await verifyPassword(password))) {
-    recordFailure(req);
     // Logged so a self-hosted operator can tell a typo from a brute-force
     // attempt — and so "my password doesn't work" is answerable.
-    const { count } = attempts.get(clientIp(req));
+    const { count } = attempts.get(clientIp(req)) ?? { count: MAX_ATTEMPTS };
     console.warn(
       `[auth] failed login from ${clientIp(req)} (${count}/${MAX_ATTEMPTS} before lockout)`
     );
@@ -134,7 +145,7 @@ export async function login(req, res, password) {
 }
 
 export function logout(req, res) {
-  const token = parseCookies(req.headers.cookie)[COOKIE];
+  const token = readCookie(req.headers.cookie, COOKIE);
   if (token) sessions.delete(token);
   res.clearCookie(COOKIE, { path: '/', sameSite: 'strict', secure: SECURE });
 }

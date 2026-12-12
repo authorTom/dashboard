@@ -462,16 +462,42 @@ body.is-admin .category__edit {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 13px;
   padding: 15px 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-sm);
-  color: inherit;
-  text-decoration: none;
   transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease),
     transform 0.15s var(--ease);
+}
+
+/* The link sits beside the edit button rather than around it, and its ::after
+   stretches over the whole tile so every part of the tile stays clickable. */
+.tile__link {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.tile__link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+/* Draw the focus ring around the whole tile, not just the text inside it. */
+.tile:has(.tile__link:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.tile__link:focus-visible {
+  outline: none;
 }
 
 .tile:hover {
@@ -534,6 +560,7 @@ body.is-admin .category__edit {
 
 .tile__edit {
   position: absolute;
+  z-index: 1; /* Above the link's stretched ::after, so it gets the click. */
   top: 7px;
   right: 7px;
   display: none;
@@ -928,6 +955,9 @@ select.field__input {
 
   .tile {
     padding: 13px 14px;
+  }
+
+  .tile__link {
     gap: 12px;
   }
 

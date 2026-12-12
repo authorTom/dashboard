@@ -30,12 +30,14 @@ function str(value, field, { max, required = true, fallback = '' }) {
 }
 
 // A hostname (bare "nas", "plex.local", "example.com") or a bracketed IPv6
-// literal. Deliberately permissive about TLDs so LAN hostnames work.
-const HOSTNAME = /^(\[[0-9a-f:.]+\]|[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*)$/i;
+// literal. Deliberately permissive about TLDs so LAN hostnames work, and
+// about underscores, which Docker Compose service names often contain.
+const LABEL = '[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?';
+const HOSTNAME = new RegExp(`^(\\[[0-9a-f:.]+\\]|${LABEL}(\\.${LABEL})*)$`, 'i');
 
 /** Accepts "example.com" and upgrades it to a full https URL. */
-function normaliseUrl(value) {
-  const raw = str(value, 'URL', { max: MAX_URL });
+function normaliseUrl(value, field = 'URL') {
+  const raw = str(value, field, { max: MAX_URL });
   const candidate = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : `https://${raw}`;
 
   let parsed;
@@ -72,7 +74,7 @@ async function resolveIcon(input, { url, title }) {
   }
 
   if (mode === 'url') {
-    const iconUrl = normaliseUrl(input.value);
+    const iconUrl = normaliseUrl(input.value, 'Icon URL');
     return (await icons.cacheFromUrl(iconUrl)) ?? monogram(title);
   }
 

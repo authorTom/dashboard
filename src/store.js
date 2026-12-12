@@ -115,19 +115,34 @@ async function flush() {
   await fs.rename(tmp, DATA_FILE);
 }
 
-/** Serialises writes so two requests can never interleave a flush. */
+export const PERSIST_FAILED = 'PERSIST_FAILED';
+
+/**
+ * Serialises writes so two requests can never interleave a flush. A failed
+ * write rejects the caller's promise, so the request reports it instead of
+ * claiming success; the change stays dirty and the next write retries it.
+ */
 function persist() {
   dirty = true;
-  writeChain = writeChain.then(async () => {
-    if (!dirty) return;
+  const run = writeChain.then(async () => {
+    if (!dirty) return; // An earlier write in the chain already covered this.
     dirty = false;
     try {
       await flush();
     } catch (err) {
+      dirty = true;
       console.error('[store] failed to persist:', err.message);
+      const failure = new Error(
+        `Could not save changes to disk (${err.code ?? err.message}). ` +
+          'Check that the data directory is writable.'
+      );
+      failure.code = PERSIST_FAILED;
+      throw failure;
     }
   });
-  return writeChain;
+  // Later writes queue behind this one whether it succeeded or not.
+  writeChain = run.catch(() => {});
+  return run;
 }
 
 /** Read-only snapshot for the API. */
