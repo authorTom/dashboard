@@ -42,6 +42,17 @@ app.use('/api', api);
 // Cached favicons. Content-addressed filenames, so they can be cached forever.
 app.use(
   '/icons',
+  // An SVG opened directly is a same-origin document. This policy replaces the
+  // page's: it lets the image draw and nothing else — no script, no network,
+  // and a sandbox that gives it an opaque origin. The upload checks in
+  // icons.js are only the second line of defence; this is the first.
+  (req, res, next) => {
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'none'; img-src data:; style-src 'unsafe-inline'; sandbox"
+    );
+    next();
+  },
   express.static(icons.iconDir(), {
     maxAge: '365d',
     immutable: true,
@@ -62,6 +73,9 @@ app.use((err, req, res, next) => {
   }
   if (err instanceof SyntaxError && 'body' in err) {
     return res.status(400).json({ error: 'Malformed JSON.' });
+  }
+  if (err?.code === store.PERSIST_FAILED) {
+    return res.status(500).json({ error: err.message });
   }
   console.error('[server]', err);
   res.status(500).json({ error: 'Something went wrong.' });

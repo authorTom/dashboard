@@ -77,7 +77,9 @@ h1 { font-size: clamp(26px, 2.6vw, 38px); line-height: 1.18; letter-spacing: -1.
 .category__name { font-size: 11px; letter-spacing: 1.1px; }
 .category__count { font-size: 10px; padding: 1px 6px; border-radius: 4px; background: var(--surface); border: 1px solid var(--border); color: var(--text-muted); }
 .grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
-.tile { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: start; padding: 20px; min-height: 142px; box-shadow: none; transition: background-color .15s, border-color .15s; }
+.tile { align-items: stretch; padding: 20px; min-height: 142px; box-shadow: none; transition: background-color .15s, border-color .15s; }
+/* The tile is a container; its link holds the icon/text grid (see styles.css). */
+.tile__link { display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 12px; align-items: start; }
 .tile:hover { background: var(--surface-hover); border-color: var(--border-strong); box-shadow: none; transform: none; }
 .tile__icon { width: 40px; height: 40px; border-radius: 9px; }
 .tile__body { display: flex; flex-direction: column; height: 100%; padding-right: 10px; }
@@ -90,7 +92,8 @@ h1 { font-size: clamp(26px, 2.6vw, 38px); line-height: 1.18; letter-spacing: -1.
 body.is-admin .tile__body { padding-right: 20px; }
 .category__edit { min-height: 32px; color: var(--accent); }
 .board--list .grid { grid-template-columns: 1fr; gap: 8px; }
-.board--list .tile { min-height: 78px; padding: 16px 20px; align-items: center; }
+.board--list .tile { min-height: 78px; padding: 16px 20px; }
+.board--list .tile__link { align-items: center; }
 .board--list .tile__body { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(160px, 2fr) minmax(100px, 1fr); gap: 16px; align-items: center; padding-right: 20px; }
 .board--list .tile__desc, .board--list .tile__host { margin: 0; }
 .board--list .tile__launch { bottom: 24px; }

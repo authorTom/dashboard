@@ -43,7 +43,31 @@ export async function init() {
   await fs.mkdir(ICON_DIR, { recursive: true });
 }
 
-async function fetchWithTimeout(url, { accept, maxBytes }) {
+/**
+ * Reads at most `maxBytes` of a response body, chunk by chunk, so a server
+ * that streams without a Content-Length cannot make us buffer an unbounded
+ * amount. Past the cap it returns null — or, with `truncate`, what it has.
+ */
+async function readCapped(body, maxBytes, truncate) {
+  if (!body) return Buffer.alloc(0);
+  const chunks = [];
+  let total = 0;
+  // Leaving the loop early cancels the stream, so the rest is never fetched.
+  for await (const chunk of body) {
+    const room = maxBytes - total;
+    if (chunk.byteLength > room) {
+      if (!truncate) return null;
+      chunks.push(Buffer.from(chunk.subarray(0, room)));
+      total += room;
+      break;
+    }
+    chunks.push(Buffer.from(chunk));
+    total += chunk.byteLength;
+  }
+  return Buffer.concat(chunks, total);
+}
+
+async function fetchWithTimeout(url, { accept, maxBytes, truncate = false }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
@@ -52,20 +76,46 @@ async function fetchWithTimeout(url, { accept, maxBytes }) {
       redirect: 'follow',
       headers: { accept, 'user-agent': 'Mozilla/5.0 (compatible; Dashboard/1.0)' },
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
 
     const declared = Number(res.headers.get('content-length'));
-    if (declared > maxBytes) return null;
+    if (!truncate && declared > maxBytes) {
+      await res.body?.cancel().catch(() => {});
+      return null;
+    }
 
-    const buffer = Buffer.from(await res.arrayBuffer());
-    if (buffer.byteLength === 0 || buffer.byteLength > maxBytes) return null;
+    const buffer = await readCapped(res.body, maxBytes, truncate);
+    if (!buffer || buffer.byteLength === 0) return null;
 
-    return { buffer, type: (res.headers.get('content-type') ?? '').split(';')[0].trim() };
+    return {
+      buffer,
+      type: (res.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase(),
+      // Where we ended up after redirects; relative hrefs resolve against it.
+      url: res.url || url,
+    };
   } catch {
     return null; // Timeout, DNS failure, bad TLS — all mean "no icon".
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Each is fetched in turn with its own timeout, so keep the list short. */
+const MAX_CANDIDATES = 4;
+
+/**
+ * Reads one attribute from a tag: double-quoted, single-quoted or bare. The
+ * leading whitespace stops "href" from matching inside "data-href".
+ */
+function attr(tag, name) {
+  const match = tag.match(
+    new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, 'i')
+  );
+  const value = match ? (match[1] ?? match[2] ?? match[3]) : undefined;
+  return value?.replace(/&amp;/gi, '&');
 }
 
 /** Pulls icon hrefs out of <link rel="...icon..."> tags, largest hint first. */
@@ -74,13 +124,13 @@ function iconHrefsFromHtml(html, base) {
   const tagPattern = /<link\b[^>]*>/gi;
 
   for (const [tag] of html.matchAll(tagPattern)) {
-    const rel = tag.match(/\brel\s*=\s*["']([^"']+)["']/i)?.[1]?.toLowerCase();
+    const rel = attr(tag, 'rel')?.toLowerCase();
     if (!rel || !/\bicon\b/.test(rel)) continue;
 
-    const href = tag.match(/\bhref\s*=\s*["']([^"']+)["']/i)?.[1];
+    const href = attr(tag, 'href')?.trim();
     if (!href) continue;
 
-    const size = Number(tag.match(/\bsizes\s*=\s*["'](\d+)/i)?.[1] ?? 0);
+    const size = Number(attr(tag, 'sizes')?.match(/^\d+/)?.[0] ?? 0);
     // Prefer apple-touch-icon: it is reliably a large, square PNG.
     const bonus = rel.includes('apple-touch-icon') ? 180 : 0;
 
@@ -91,7 +141,14 @@ function iconHrefsFromHtml(html, base) {
     }
   }
 
-  return candidates.sort((a, b) => b.score - a.score).map((c) => c.url);
+  const urls = candidates.sort((a, b) => b.score - a.score).map((c) => c.url);
+  return [...new Set(urls)].slice(0, MAX_CANDIDATES);
+}
+
+/** A fetched icon worth keeping: a type we serve, and a harmless SVG. */
+function usable(icon) {
+  if (!icon || !MIME_EXT.has(icon.type)) return false;
+  return icon.type !== 'image/svg+xml' || checkSvg(icon.buffer) === null;
 }
 
 async function save(buffer, type) {
@@ -124,22 +181,25 @@ export async function fetchFavicon(siteUrl) {
 
   const sources = [];
 
+  // Icon <link>s live in <head>, so the first MAX_HTML_BYTES is plenty; a
+  // bigger page is cut short rather than given up on.
   const page = await fetchWithTimeout(siteUrl, {
     accept: 'text/html,application/xhtml+xml',
     maxBytes: MAX_HTML_BYTES,
+    truncate: true,
   });
   if (page?.type.startsWith('text/html')) {
-    sources.push(...iconHrefsFromHtml(page.buffer.toString('utf8'), siteUrl));
+    sources.push(...iconHrefsFromHtml(page.buffer.toString('utf8'), page.url));
   }
 
   sources.push(new URL('/favicon.ico', origin).href);
 
-  for (const source of sources) {
+  for (const source of new Set(sources)) {
     const icon = await fetchWithTimeout(source, {
       accept: 'image/*',
       maxBytes: MAX_ICON_BYTES,
     });
-    if (!icon || !MIME_EXT.has(icon.type)) continue;
+    if (!usable(icon)) continue;
     const name = await save(icon.buffer, icon.type);
     if (name) return { type: 'file', value: name };
   }
@@ -160,7 +220,7 @@ export async function cacheFromUrl(iconUrl) {
     accept: 'image/*',
     maxBytes: MAX_ICON_BYTES,
   });
-  if (!icon || !MIME_EXT.has(icon.type)) return null;
+  if (!usable(icon)) return null;
 
   const name = await save(icon.buffer, icon.type);
   return name ? { type: 'file', value: name } : null;
@@ -174,25 +234,44 @@ export function uploadTypes() {
 }
 
 /**
- * An SVG is the one upload that is also a document: served from /icons it is
- * same-origin, so a hostile one could try to script. The page CSP already
- * blocks inline script, but an icon has no legitimate need for any of this,
- * so anything active is rejected outright rather than stripped.
+ * An SVG is the one image that is also a document: served from /icons it is
+ * same-origin, so a hostile one could try to script. /icons is served with a
+ * sandboxing CSP (see server.js), which is the real guarantee; this check is
+ * the second line. An icon has no legitimate need for any of this, so
+ * anything active is rejected outright rather than stripped. Element names
+ * may carry a namespace prefix ("svg:script"), so the patterns allow one.
  */
 const SVG_FORBIDDEN = [
-  [/<\s*script/i, 'scripts'],
-  [/<\s*foreignObject/i, 'embedded HTML'],
-  [/<\s*(iframe|embed|object|animate|set)\b/i, 'embedded or animated content'],
-  [/\son[a-z]+\s*=/i, 'event handlers'],
-  [/(href|xlink:href|src)\s*=\s*["']?\s*(javascript|data:text\/html)/i, 'script URLs'],
+  [/<\s*([\w.-]+:)?script/i, 'scripts'],
+  [/<\s*([\w.-]+:)?foreignObject/i, 'embedded HTML'],
+  [
+    /<\s*([\w.-]+:)?(iframe|embed|object|animate\w*|set|handler|listener)\b/i,
+    'embedded or animated content',
+  ],
+  // "/" and quotes also end an attribute name: <g/onload=…> is an attribute.
+  [/[\s/"']on[a-z]+\s*=/i, 'event handlers'],
   [/<!ENTITY/i, 'entity definitions'],
 ];
 
+/**
+ * Links an icon may contain: a fragment within itself ("#shape", for <use>)
+ * or an embedded raster image. Matching what is allowed rather than what is
+ * not is what defeats encodings like "jav&#x61;script:".
+ */
+const SVG_SAFE_LINK = /^(#[\w.:-]*|data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=\s]*)$/i;
+const SVG_LINK_ATTR = /[\s/"'](?:[\w.-]+:)?(href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi;
+
 function checkSvg(buffer) {
   const text = buffer.toString('utf8');
-  if (!/<svg[\s>]/i.test(text)) return 'That file is not a valid SVG.';
+  if (!/<svg[\s/>]/i.test(text)) return 'That file is not a valid SVG.';
   for (const [pattern, what] of SVG_FORBIDDEN) {
     if (pattern.test(text)) return `That SVG contains ${what}, which is not allowed in an icon.`;
+  }
+  for (const match of text.matchAll(SVG_LINK_ATTR)) {
+    const value = (match[2] ?? match[3] ?? match[4]).trim();
+    if (!SVG_SAFE_LINK.test(value)) {
+      return 'That SVG links to other content, which is not allowed in an icon.';
+    }
   }
   return null;
 }

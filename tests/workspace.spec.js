@@ -47,7 +47,7 @@ test('keyboard search, Escape and persisted layout/theme', async ({ page }) => {
   await page.reload();
   await expect(page.locator('#view-list')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await expect(page.locator('.tile').first()).toHaveAttribute('rel', 'noopener noreferrer');
+  await expect(page.locator('.tile__link').first()).toHaveAttribute('rel', 'noopener noreferrer');
 });
 
 for (const width of [320, 390, 768, 1024, 1440]) {

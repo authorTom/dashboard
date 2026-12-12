@@ -183,30 +183,43 @@ function escapeHtml(value) {
   );
 }
 
+/**
+ * The tile is a container rather than the link itself: a <button> may not
+ * sit inside an <a>. The link stretches over the whole tile (see .tile__link
+ * in the CSS), so clicking anywhere still opens it.
+ */
 function buildTile(link) {
-  const tile = document.createElement('a');
+  const tile = document.createElement('div');
   tile.className = 'tile';
-  tile.href = link.url;
-  tile.target = '_blank';
-  tile.rel = 'noopener noreferrer';
   tile.dataset.id = link.id;
 
+  const anchor = document.createElement('a');
+  anchor.className = 'tile__link';
+  anchor.href = link.url;
+  anchor.target = '_blank';
+  anchor.rel = 'noopener noreferrer';
+
   const subtitle = link.description || hostOf(link.url);
-  tile.innerHTML = `
+  anchor.innerHTML = `
     ${iconMarkup(link)}
     <span class="tile__body">
       <span class="tile__title">${escapeHtml(link.title)}</span>
       <span class="tile__desc">${escapeHtml(subtitle)}</span>
       <span class="tile__host">${escapeHtml(hostOf(link.url))}</span>
     </span>
-    <span class="tile__launch" aria-hidden="true">↗</span>
-    <button class="tile__edit" type="button" aria-label="Edit ${escapeHtml(
-      link.title
-    )}">${EDIT_ICON}</button>`;
+    <span class="tile__launch" aria-hidden="true">↗</span>`;
+
+  const edit = document.createElement('button');
+  edit.className = 'tile__edit';
+  edit.type = 'button';
+  edit.setAttribute('aria-label', `Edit ${link.title}`);
+  edit.innerHTML = EDIT_ICON;
+
+  tile.append(anchor, edit);
 
   searchIndex.set(
     tile,
-    `${link.title} ${link.description} ${hostOf(link.url)}`.toLowerCase()
+    `${link.title} ${link.description ?? ''} ${hostOf(link.url)}`.toLowerCase()
   );
   return tile;
 }
@@ -296,7 +309,7 @@ searchInput.addEventListener('keydown', (event) => {
     searchInput.blur();
   }
   if (event.key === 'Enter') {
-    const first = board.querySelector('.tile:not([hidden])');
+    const first = board.querySelector('.tile:not([hidden]) .tile__link');
     if (first) window.open(first.href, '_blank', 'noopener');
   }
 });
@@ -380,7 +393,12 @@ async function withPending(dialog, fn) {
 adminToggle.addEventListener('click', async () => {
   if (!state.authed) return openDialog(loginDialog);
 
-  await api('/auth/logout', { method: 'POST' });
+  try {
+    await api('/auth/logout', { method: 'POST' });
+  } catch (err) {
+    // The session may still be live on the server, so don't pretend otherwise.
+    return toast(`Could not sign out: ${err.message}`, 'error');
+  }
   state.authed = false;
   render();
   toast('Signed out');
@@ -759,6 +777,9 @@ let dragged = null;
 function refreshDropTargets() {
   for (const tile of board.querySelectorAll('.tile')) {
     tile.draggable = state.authed;
+    // Links are natively draggable and would win over the tile; in admin mode
+    // the drag has to pick up the whole tile instead.
+    tile.querySelector('.tile__link').draggable = !state.authed;
   }
   for (const grid of board.querySelectorAll('.grid')) {
     grid.classList.toggle('is-empty-target', state.authed && grid.children.length === 0);
@@ -800,10 +821,17 @@ board.addEventListener('drop', (event) => {
   if (dragged) event.preventDefault();
 });
 
-board.addEventListener('dragend', async () => {
+board.addEventListener('dragend', async (event) => {
   if (!dragged) return;
   dragged.classList.remove('is-dragging');
   dragged = null;
+
+  // Esc, or a drop outside the board. The tile has already been moved in the
+  // DOM while dragging, so put everything back rather than saving it.
+  if (event.dataTransfer.dropEffect === 'none') {
+    await refresh().catch((err) => toast(err.message, 'error'));
+    return;
+  }
 
   const linkOrder = {};
   for (const grid of board.querySelectorAll('.grid')) {
@@ -814,7 +842,7 @@ board.addEventListener('dragend', async () => {
   try {
     const next = await api('/reorder', { method: 'POST', body: { categoryOrder, linkOrder } });
     Object.assign(state, next);
-    render();
+    render(); // Not just the drop targets: category counts change too.
   } catch (err) {
     toast(err.message, 'error');
     await refresh(); // Snap back to the server's truth.
