@@ -1,12 +1,36 @@
-# Workspace redesign
+# Interface design
 
-## Changes
+Homebase is a launcher. The job is to find a service and leave, so the links are
+the page, and their icons are the main thing on it.
 
-- Flat, local-only visual design with a persistent workspace sidebar, responsive category rail, clearer typography and teal accents.
-- Category filters combine with instant search; visible result counts and an explicit clear button help recover from empty results.
-- Grid and compact list layouts with a remembered preference.
-- Service hostnames and launch affordances make destinations clear. Counts reflect stored links, not invented uptime or health information.
-- Light/dark themes, admin authentication, category/link editing, cached/uploaded icons and drag-to-reorder remain available. No data format, API, auth or Docker runtime changes.
+## Principles
+
+- **Icons first.** Each service has a panel in its own colour with a large
+  app-style icon on it. The interface around them stays neutral; green only
+  marks focus, the current filter, search matches and drops.
+- **Any icon looks deliberate.** App icons and photos fill the icon shape. Bare
+  logos sit on a white or dark plate, whichever contrasts. Tiny favicons get
+  their own background extended. Anything without an icon gets a lettermark.
+- **Balanced colour.** Only hue and chroma come from the icon. Lightness is fixed
+  per theme in the stylesheet, so no panel shouts over the rest.
+- **Two views.** The grid is for launching; the list is compact and adds
+  addresses.
+- **Nothing depends on hover or dragging.** Every drag has a Position field
+  equivalent.
+
+## Implementation
+
+- `public/styles.css` is the only stylesheet. Colours are declared once, as
+  `light-dark()` pairs, so it needs a browser from mid-2024 or later
+  (Chrome 123, Firefox 120, Safari 17.5).
+- Icon analysis is `analyse()` in `public/app.js`: one 40px canvas sample per
+  icon, remembered in `localStorage`. Bump `LOOKS_KEY` if its output changes.
+- `public/theme.js` runs before first paint so a saved theme never flashes.
+- `/api/state` is preloaded from the HTML, in parallel with the script.
+- Search toggles `hidden` on existing elements and marks matches with the CSS
+  Custom Highlight API, so typing never rebuilds the page.
+- Hanken Grotesk is self-hosted (SIL Open Font License). The version is part of
+  the filename because fonts are cached for a year; rename the files to update.
 
 ## Verification
 
@@ -14,15 +38,8 @@
 npm ci
 npx playwright install chromium
 npm test
-docker build -t dashboard:redesign-review .
 ```
 
-Tests launch an isolated server on loopback port 3101 with an ephemeral datastore and randomly generated test password. They never use production data or credentials. Coverage includes category/search composition, keyboard search, empty states, theme/layout persistence, responsive grid/list layouts at 320/390/768/1024/1440px, admin forms, actual drag interaction with payload assertions, and real API auth/upload/CRUD/reorder/logout flows.
-
-The browser tests need Chromium system dependencies; on a fresh Linux CI runner install these with `npx playwright install --with-deps chromium`.
-
-Independent review is required before deploying. No `[verified]` commit marker is used until another reviewer has approved the changes.
-
-## Deployment boundaries
-
-The application has no frontend compilation step. Docker copies the HTML, both CSS files and client JavaScript and installs production dependencies only. Backend modules and the image runtime contract are untouched. Existing server-side sessions are held in memory and therefore need a new sign-in after any container restart, as before.
+Tests start an isolated server on loopback port 3101 with a temporary datastore
+and a random password. They never touch real data. On a fresh Linux runner use
+`npx playwright install --with-deps chromium`.

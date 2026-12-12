@@ -62,7 +62,7 @@ app.use(
   })
 );
 
-// index.html, app.js and styles.css, pre-gzipped in memory at boot.
+// Everything in public/, pre-gzipped in memory at boot.
 app.use(assets.middleware);
 
 // eslint-disable-next-line no-unused-vars -- Express needs the 4-arg signature.

@@ -19,14 +19,20 @@ test('search, category filters, clear button and result counts compose', async (
   page.on('pageerror', (error) => errors.push(error.message));
   await mockState(page);
   await expect(page.locator('.tile:visible')).toHaveCount(3);
-  await expect(page.locator('#service-count')).toHaveText('3');
+  await expect(page.getByRole('button', { name: 'All services 3', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  // Visitors are not shown categories with nothing in them.
+  await expect(page.getByText('Empty collection')).toHaveCount(0);
   await page.getByRole('button', { name: 'Apps 2', exact: true }).click();
   await expect(page.locator('.tile:visible')).toHaveCount(2);
   await page.locator('#search').fill('notes');
   await expect(page.locator('.tile:visible')).toHaveCount(1);
   await expect(page.locator('#results-summary')).toHaveText('1 service matching your search');
   await page.getByRole('button', { name: 'Infrastructure 1', exact: true }).click();
-  await expect(page.locator('#no-results')).toBeVisible();
+  await expect(page.locator('#no-results')).toContainText('Nothing in Infrastructure, but 1 in other categories.');
+  await page.getByRole('button', { name: 'Search all services' }).click();
+  await expect(page.locator('.tile:visible')).toHaveCount(1);
+  await expect(page.locator('#search')).toBeFocused();
+  await page.getByRole('button', { name: 'Infrastructure 1', exact: true }).click();
   await page.getByRole('button', { name: 'Clear search' }).click();
   await expect(page.locator('.tile:visible')).toHaveCount(1);
   await expect(page.locator('#search')).toBeFocused();
@@ -48,6 +54,73 @@ test('keyboard search, Escape and persisted layout/theme', async ({ page }) => {
   await expect(page.locator('#view-list')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(page.locator('.tile__link').first()).toHaveAttribute('rel', 'noopener noreferrer');
+});
+
+test('typing anywhere searches; arrows and Enter open links', async ({ page, context }) => {
+  await context.route('https://**', (route) => route.fulfill({ body: 'ok' }));
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await mockState(page);
+  await page.keyboard.type('deck');
+  await expect(page.locator('#search')).toHaveValue('deck');
+  await expect(page.locator('.tile.is-top')).toHaveAttribute('data-id', 'd');
+  const popup = context.waitForEvent('page');
+  await page.keyboard.press('Enter');
+  expect((await popup).url()).toBe('https://notes.local/');
+  await page.bringToFront();
+
+  await page.locator('#search').fill('');
+  // Enter with nothing typed must not launch something arbitrary.
+  await page.keyboard.press('Enter');
+  expect(context.pages()).toHaveLength(2);
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('[data-id="p"] .tile__link')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('[data-id="d"] .tile__link')).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(page.locator('[data-id="long"] .tile__link')).toBeFocused();
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  await expect(page.locator('#search')).toBeFocused();
+});
+
+test('a failed load explains itself and can be retried', async ({ page }) => {
+  let fail = true;
+  await page.route('**/api/state', (route) =>
+    fail ? route.fulfill({ status: 500, json: { error: 'Something went wrong.' } }) : route.fulfill({ json: fixture }));
+  await page.goto('/');
+  await expect(page.locator('#load-error')).toContainText('Something went wrong.');
+  await expect(page.locator('#empty')).toBeHidden();
+  fail = false;
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect(page.locator('.tile:visible')).toHaveCount(3);
+  await expect(page.locator('#load-error')).toBeHidden();
+});
+
+test('icons are presented to suit the artwork', async ({ page }) => {
+  const svg = (body) => `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64">${body}</svg>`;
+  const art = {
+    'full.svg': svg('<rect width="64" height="64" fill="#1f6feb"/>'),
+    'dark.svg': svg('<circle cx="32" cy="32" r="16" fill="#111"/>'),
+    'pale.svg': svg('<circle cx="32" cy="32" r="16" fill="#fff"/>'),
+  };
+  await page.route('**/icons/*', (route) => {
+    const body = art[route.request().url().split('/').pop()];
+    return body ? route.fulfill({ contentType: 'image/svg+xml', body }) : route.fulfill({ status: 404 });
+  });
+  const links = [...Object.keys(art), 'gone.svg'].map((value) => ({
+    id: value.split('.')[0], categoryId: 'apps', title: value, description: '', url: 'https://x.test', icon: { type: 'file', value },
+  }));
+  await mockState(page, { ...fixture, links });
+
+  const icon = (id) => page.locator(`[data-id="${id}"] .tile__icon`);
+  for (const visit of ['analysed', 'remembered']) {
+    await expect(icon('full'), visit).toHaveClass(/--fill/);
+    await expect(icon('dark'), visit).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    await expect(icon('pale'), visit).toHaveCSS('background-color', 'rgb(38, 41, 43)');
+    await expect(icon('gone'), visit).toHaveText('G');
+    await expect(page.locator('.tile.is-pending')).toHaveCount(0);
+    await page.reload();
+  }
 });
 
 for (const width of [320, 390, 768, 1024, 1440]) {
@@ -107,6 +180,55 @@ test('admin drag-to-reorder updates collections and navigation counts', async ({
   expect(posted.categoryOrder).toEqual(['infra', 'apps', 'empty']);
   expect(posted.linkOrder.apps).toContain('p');
   expect(posted.linkOrder.infra).toEqual([]);
+});
+
+test('real UI: sign in, add, reposition and delete without dragging', async ({ page }) => {
+  page.on('pageerror', (error) => { throw error; });
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Sign in', exact: true }).first().click();
+  await page.locator('#login-password').fill(process.env.DASHBOARD_TEST_PASSWORD);
+  await page.locator('#login-dialog [data-submit]').click();
+
+  for (const name of ['First cat', 'Second cat']) {
+    await page.getByRole('button', { name: 'New category', exact: true }).click();
+    await page.locator('#category-dialog [name=name]').fill(name);
+    await page.locator('#category-dialog [data-submit]').click();
+    await expect(page.getByRole('heading', { name })).toBeVisible();
+  }
+  for (const name of ['One', 'Two', 'Three']) {
+    await page.getByRole('button', { name: 'Add link to First cat' }).click();
+    await page.locator('#link-dialog [name=title]').fill(name);
+    await page.locator('#link-dialog [name=url]').fill(`https://${name}.test`);
+    await page.getByText('Letter', { exact: true }).click();
+    await page.locator('#link-dialog [data-submit]').click();
+    await expect(page.getByRole('button', { name: `Edit ${name}`, exact: true })).toBeVisible();
+  }
+  const titles = (category) => page.locator('.category', { hasText: category }).locator('.tile__title');
+
+  await page.getByRole('button', { name: 'Edit Three', exact: true }).click();
+  await page.locator('#link-dialog [name=position]').selectOption({ label: 'First' });
+  await page.locator('#link-dialog [data-submit]').click();
+  await expect(titles('First cat')).toHaveText(['Three', 'One', 'Two']);
+
+  await page.getByRole('button', { name: 'Edit One', exact: true }).click();
+  await page.locator('#link-dialog [name=categoryId]').selectOption({ label: 'Second cat' });
+  await page.locator('#link-dialog [data-submit]').click();
+  await expect(titles('Second cat')).toHaveText(['One']);
+
+  await page.getByRole('button', { name: 'Edit Second cat' }).click();
+  await page.locator('#category-dialog [name=position]').selectOption({ label: 'First' });
+  await page.locator('#category-dialog [data-submit]').click();
+  await expect(page.locator('.category__name').first()).toHaveText('Second cat');
+  await page.reload();
+  await expect(page.locator('.category__name').first()).toHaveText('Second cat');
+  await expect(titles('First cat')).toHaveText(['Three', 'Two']);
+
+  for (const name of ['First cat', 'Second cat']) {
+    await page.getByRole('button', { name: `Edit ${name}` }).click();
+    await page.locator('#category-dialog [data-delete]').click();
+    await page.locator('#confirm-dialog [data-confirm]').click();
+    await expect(page.getByRole('heading', { name })).toHaveCount(0);
+  }
 });
 
 test('real isolated API: auth gate, upload, CRUD, reorder, logout and persisted reads', async ({ request }) => {

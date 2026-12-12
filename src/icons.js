@@ -105,6 +105,7 @@ async function fetchWithTimeout(url, { accept, maxBytes, truncate = false }) {
 
 /** Each is fetched in turn with its own timeout, so keep the list short. */
 const MAX_CANDIDATES = 4;
+const LARGE_ICON = 120;
 
 /**
  * Reads one attribute from a tag: double-quoted, single-quoted or bare. The
@@ -126,13 +127,16 @@ function iconHrefsFromHtml(html, base) {
   for (const [tag] of html.matchAll(tagPattern)) {
     const rel = attr(tag, 'rel')?.toLowerCase();
     if (!rel || !/\bicon\b/.test(rel)) continue;
+    if (rel.includes('mask-icon')) continue; // A single-colour silhouette.
 
     const href = attr(tag, 'href')?.trim();
     if (!href) continue;
 
     const size = Number(attr(tag, 'sizes')?.match(/^\d+/)?.[0] ?? 0);
     // Prefer apple-touch-icon: it is reliably a large, square PNG.
-    const bonus = rel.includes('apple-touch-icon') ? 180 : 0;
+    // An SVG comes next: it has no size hint but is sharp at any size.
+    const isSvg = /svg/i.test(attr(tag, 'type') ?? '') || /\.svg(?:[?#]|$)/i.test(href);
+    const bonus = rel.includes('apple-touch-icon') ? 180 : isSvg ? 150 : 0;
 
     try {
       candidates.push({ url: new URL(href, base).href, score: size + bonus });
@@ -141,8 +145,13 @@ function iconHrefsFromHtml(html, base) {
     }
   }
 
-  const urls = candidates.sort((a, b) => b.score - a.score).map((c) => c.url);
-  return [...new Set(urls)].slice(0, MAX_CANDIDATES);
+  candidates.sort((a, b) => b.score - a.score);
+  // Tiles show icons large. If the page only offers small ones, try the
+  // conventional location of the big one, which many apps do not advertise.
+  if (!(candidates[0]?.score >= LARGE_ICON)) {
+    candidates.unshift({ url: new URL('/apple-touch-icon.png', base).href });
+  }
+  return [...new Set(candidates.map((c) => c.url))].slice(0, MAX_CANDIDATES);
 }
 
 /** A fetched icon worth keeping: a type we serve, and a harmless SVG. */
