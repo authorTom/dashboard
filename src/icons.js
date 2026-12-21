@@ -167,7 +167,10 @@ async function save(buffer, type) {
   const name = `${createHash('sha256').update(buffer).digest('hex').slice(0, 32)}.${ext}`;
   const file = path.join(ICON_DIR, name);
   try {
-    await fs.access(file); // Already cached — identical bytes, identical name.
+    // Already cached: identical bytes, identical name. Touch it anyway, so the
+    // garbage collector's grace period covers it until the link is stored.
+    const now = new Date();
+    await fs.utimes(file, now, now);
   } catch {
     await fs.writeFile(file, buffer);
   }

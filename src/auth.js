@@ -54,7 +54,7 @@ function clientIp(req) {
   return req.ip ?? req.socket.remoteAddress ?? 'unknown';
 }
 
-export function isLockedOut(req) {
+function isLockedOut(req) {
   const record = attempts.get(clientIp(req));
   if (!record) return false;
   if (record.until <= Date.now()) {
@@ -72,7 +72,7 @@ function recordFailure(req) {
   attempts.set(ip, record);
 }
 
-export async function verifyPassword(candidate) {
+async function verifyPassword(candidate) {
   if (typeof candidate !== 'string' || candidate.length === 0) return false;
   // Hash the candidate before comparing so the comparison is fixed-width and
   // reveals nothing about the real password's length.

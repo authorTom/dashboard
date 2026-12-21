@@ -46,14 +46,8 @@ services:
       # the host directory must be writable by uid 1000.
       - dashboard-data:/data
 
-    healthcheck:
-      # Array (exec) form keeps the "://" and ":8080" out of YAML's way. busybox
-      # wget ships in the node-alpine runtime image; the slim image has no curl.
-      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/api/health || exit 1"]
-      interval: 30s
-      timeout: 3s
-      start_period: 5s
-      retries: 3
+    # No healthcheck here: the image defines one (see the Dockerfile), and
+    # Compose uses it automatically.
 
 volumes:
   dashboard-data:

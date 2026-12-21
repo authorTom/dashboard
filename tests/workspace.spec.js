@@ -205,6 +205,18 @@ test('real UI: sign in, add, reposition and delete without dragging', async ({ p
   }
   const titles = (category) => page.locator('.category', { hasText: category }).locator('.tile__title');
 
+  // Uploading an icon from the form stores it and shows it on the tile.
+  await page.getByRole('button', { name: 'Edit Two', exact: true }).click();
+  await page.getByText('Upload', { exact: true }).click();
+  await page.locator('#link-dialog [name=iconFile]').setInputFiles({
+    name: 'two.svg',
+    mimeType: 'image/svg+xml',
+    buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16"><rect width="16" height="16" fill="teal"/></svg>'),
+  });
+  await page.locator('#link-dialog [data-submit]').click();
+  await expect(page.locator('#link-dialog')).toBeHidden();
+  await expect(page.locator('.tile', { hasText: 'Two' }).locator('img')).toHaveAttribute('src', /^\/icons\/[0-9a-f]{32}\.svg$/);
+
   await page.getByRole('button', { name: 'Edit Three', exact: true }).click();
   await page.locator('#link-dialog [name=position]').selectOption({ label: 'First' });
   await page.locator('#link-dialog [data-submit]').click();
@@ -233,6 +245,9 @@ test('real UI: sign in, add, reposition and delete without dragging', async ({ p
 
 test('real isolated API: auth gate, upload, CRUD, reorder, logout and persisted reads', async ({ request }) => {
   expect((await request.post('/api/categories', { data: { name: 'Forbidden' } })).status()).toBe(401);
+  const missing = await request.get('/api/no-such-endpoint');
+  expect(missing.status()).toBe(404);
+  expect(await missing.json()).toEqual({ error: 'Not found.' });
   expect((await request.post('/api/auth/login', { data: { password: process.env.DASHBOARD_TEST_PASSWORD } })).ok()).toBe(true);
   const category = await (await request.post('/api/categories', { data: { name: 'Test collection' } })).json();
   const other = await (await request.post('/api/categories', { data: { name: 'Other collection' } })).json();
