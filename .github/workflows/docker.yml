@@ -1,6 +1,7 @@
-# Build and publish the Dashboard image to GitHub Container Registry.
-# Runs on every push to main (tagged :latest + :sha-<commit>) and on version
-# tags like v1.2.0 (tagged :1.2.0). Multi-arch: amd64 + arm64.
+# Test, then build and publish the Dashboard image to GitHub Container Registry.
+# Tests run on every pull request and push. The image is only built after they
+# pass, on pushes to main (tagged :latest + :sha-<commit>) and on version tags
+# like v1.2.0 (tagged :1.2.0). Multi-arch: amd64 + arm64.
 
 name: Docker image
 
@@ -8,10 +9,31 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  pull_request:
   workflow_dispatch:
 
 jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - run: npx playwright install --with-deps chromium
+
+      - run: npm test
+
   build-and-push:
+    needs: test
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read

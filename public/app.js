@@ -104,11 +104,16 @@ const searchIndex = new Map();
 
 // ------------------------------------------------------------------- helpers
 
-async function api(path, { method = 'GET', body } = {}) {
+/**
+ * Calls the API and returns its JSON. `body` is sent as JSON, unless `type` is
+ * given, in which case it goes as-is (an icon file) with that content type.
+ */
+async function api(path, { method = 'GET', body, type } = {}) {
+  const json = body !== undefined && !type;
   const res = await fetch(`/api${path}`, {
     method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
+    headers: json ? { 'content-type': 'application/json' } : type && { 'content-type': type },
+    body: json ? JSON.stringify(body) : body,
   });
 
   let payload = null;
@@ -814,25 +819,13 @@ uploadDrop.addEventListener('drop', (event) => {
 
 /** Stores the file and returns the cached name to attach to the link. */
 async function uploadIcon(file) {
-  const res = await fetch('/api/icons', {
-    method: 'POST',
-    headers: { 'content-type': uploadType(file) },
-    body: file,
-  });
-
-  let payload = null;
   try {
-    payload = await res.json();
-  } catch {
-    // Non-JSON body — the status check below still reports something useful.
+    const { icon } = await api('/icons', { method: 'POST', body: file, type: uploadType(file) });
+    return icon.value;
+  } catch (err) {
+    if (err.status === 413) throw new Error('That image is larger than 512 kB.');
+    throw err;
   }
-
-  if (!res.ok) {
-    if (res.status === 401) handleSessionLoss();
-    if (res.status === 413) throw new Error('That image is larger than 512 kB.');
-    throw new Error(payload?.error ?? `Could not upload that image (${res.status})`);
-  }
-  return payload.icon.value;
 }
 
 // --------------------------------------------------------------- positioning

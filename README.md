@@ -173,13 +173,14 @@ src/icons.js         Favicon discovery, uploads, caching, garbage collection
 src/static.js        Pre-gzipped asset cache
 src/routes/api.js    REST API and input validation
 public/              index.html, app.js, theme.js, styles.css, Hanken Grotesk (OFL)
-Dockerfile           Single-stage runtime image, non-root, healthchecked
+Dockerfile           Two-stage build, non-root runtime, healthchecked
 compose.yaml         Production Compose file
 ```
 
 ### API
 
-Reads are public; every write requires the session cookie.
+Reads are public; every write requires the session cookie. Errors come back as
+`{ error }` JSON with a matching status code, including `404` for unknown paths.
 
 | Method   | Path                   | Purpose                          |
 | -------- | ---------------------- | -------------------------------- |
@@ -187,6 +188,7 @@ Reads are public; every write requires the session cookie.
 | `GET`    | `/api/state`           | Categories, links, auth status   |
 | `POST`   | `/api/auth/login`      | `{ password }` → session cookie  |
 | `POST`   | `/api/auth/logout`     | Clear the session                |
+| `GET`    | `/api/auth/me`         | `{ authed }` for the current session |
 | `POST`   | `/api/icons`           | Upload an icon — raw image bytes as the body, `Content-Type` set to `image/png`, `image/jpeg`, `image/gif` or `image/svg+xml`. Returns the cached name to pass as `icon: { mode: "upload", value }` |
 | `POST`   | `/api/links`           | Create a link                    |
 | `PUT`    | `/api/links/:id`       | Update a link                    |

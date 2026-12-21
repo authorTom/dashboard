@@ -15,10 +15,10 @@ const MAX_EMOJI = 32;
 
 class ValidationError extends Error {}
 
-function str(value, field, { max, required = true, fallback = '' }) {
+function str(value, field, { max, required = true }) {
   if (value === undefined || value === null) {
     if (required) throw new ValidationError(`${field} is required.`);
-    return fallback;
+    return '';
   }
   if (typeof value !== 'string') throw new ValidationError(`${field} must be text.`);
   const trimmed = value.trim();
@@ -275,5 +275,11 @@ router.post(
     res.json(await store.reorder({ categoryOrder, linkOrder }));
   })
 );
+
+// Anything else under /api is a client mistake. Answer in JSON, like every
+// other API error, rather than falling through to Express's HTML 404 page.
+router.use((req, res) => {
+  res.status(404).json({ error: 'Not found.' });
+});
 
 export default router;
